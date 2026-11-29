@@ -50,6 +50,28 @@ function createCaSignedCertificate({ subjectPublicKey, subjectCommonName, caCert
   return { cert, certPem: forge.pki.certificateToPem(cert) };
 }
 
+function createCsr(keyPair, commonName) {
+  const csr = forge.pki.createCertificationRequest();
+  csr.publicKey = keyPair.publicKey;
+  csr.setSubject([{ name: "commonName", value: commonName }]);
+  csr.sign(keyPair.privateKey, forge.md.sha256.create());
+  return forge.pki.certificationRequestToPem(csr);
+}
+
+function verifyCsr(csrPem) {
+  try {
+    const csr = forge.pki.certificationRequestFromPem(csrPem);
+    if (!csr.verify()) return null;
+    return { publicKey: csr.publicKey, commonName: csr.subject.getField("CN").value };
+  } catch (e) {
+    return null;
+  }
+}
+
+function getCommonName(certPem) {
+  return certFromPem(certPem).subject.getField("CN").value;
+}
+
 function publicKeyToPem(publicKey) {
   return forge.pki.publicKeyToPem(publicKey);
 }
@@ -128,6 +150,9 @@ module.exports = {
   generateKeyPair,
   createSelfSignedCertificate,
   createCaSignedCertificate,
+  createCsr,
+  verifyCsr,
+  getCommonName,
   publicKeyToPem,
   publicKeyFromPem,
   certFromPem,

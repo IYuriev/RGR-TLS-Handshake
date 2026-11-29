@@ -1,6 +1,18 @@
 const crypto = require("crypto");
 const cryptoUtils = require("./crypto-utils");
 
+function transcriptHash({ clientHello, serverHello, keyExchange }) {
+  const canonical = [
+    clientHello.random,
+    clientHello.message,
+    serverHello.random,
+    serverHello.message,
+    serverHello.certificatePem,
+    keyExchange.encryptedPremaster,
+  ].join("|");
+  return crypto.createHash("sha256").update(canonical).digest("hex");
+}
+
 function waitForNextMessage(channel) {
   return new Promise((resolve) => {
     const unsubscribe = channel.onMessage((msg) => {
@@ -10,10 +22,6 @@ function waitForNextMessage(channel) {
   });
 }
 
-/**
- * Server side of the handshake (steps 2, 4, 5, 6 from the assignment).
- * `channel` is any object shaped like src/channel.js's Channel.
- */
 async function performServerSide(channel, { keyPair, certPem, log = () => {} }) {
   const clientHello = await waitForNextMessage(channel);
   log(`Отримано CLIENT_HELLO: random=${clientHello.random.slice(0, 16)}..., message="${clientHello.message}"`);
@@ -40,30 +48,37 @@ async function performServerSide(channel, { keyPair, certPem, log = () => {} }) 
   );
   log("Сесійний ключ обчислено: HKDF-SHA256(premaster, clientRandom||serverRandom), 256 біт");
 
+  const myTranscriptHash = transcriptHash({
+    clientHello,
+    serverHello: { random: serverRandom, message: serverMessage, certificatePem: certPem },
+    keyExchange,
+  });
+
   const clientReady = await waitForNextMessage(channel);
-  let clientReadyText;
+  let clientReadyHash;
   try {
-    clientReadyText = cryptoUtils.aesDecrypt(sessionKey, clientReady).toString("utf-8");
+    clientReadyHash = cryptoUtils.aesDecrypt(sessionKey, clientReady).toString("utf-8");
   } catch (e) {
     log(`CLIENT_READY не розшифровано — рукостискання провалено (${e.message})`);
     throw new Error(`handshake-failed: ${e.message}`);
   }
-  log(`CLIENT_READY розшифровано: "${clientReadyText}" — сесійні ключі збіглися`);
+  if (clientReadyHash !== myTranscriptHash) {
+    log(
+      `CLIENT_READY розшифровано, але хеш рукостискання НЕ збігається (очікував ${myTranscriptHash.slice(0, 12)}..., отримав ${clientReadyHash.slice(0, 12)}...) — щось підмінено дорогою`
+    );
+    throw new Error("handshake-failed: transcript hash mismatch");
+  }
+  log(`CLIENT_READY розшифровано, хеш рукостискання збігається (${clientReadyHash.slice(0, 12)}...) — ключі й транскрипт підтверджено`);
 
-  const readyPayload = cryptoUtils.aesEncrypt(sessionKey, Buffer.from("ready"));
+  const readyPayload = cryptoUtils.aesEncrypt(sessionKey, Buffer.from(myTranscriptHash));
   await channel.send({ type: "SERVER_READY", ...readyPayload });
-  log("Надіслано SERVER_READY (AES-256-GCM, сесійний ключ)");
+  log("Надіслано SERVER_READY (AES-256-GCM, хеш рукостискання замість простого \"ready\")");
   log("Рукостискання завершено — канал готовий до передачі даних");
 
   return { sessionKey };
 }
 
-/**
- * Client side of the handshake (steps 1, 3, 4, 5, 6 from the assignment).
- * `rootCertPem`, when provided, turns on real certificate-chain verification
- * (the extended variant); omit it to skip step 3, as the base variant allows.
- */
-async function performClientSide(channel, { rootCertPem = null, log = () => {} }) {
+async function performClientSide(channel, { rootCertPem = null, expectedCommonName = null, log = () => {} }) {
   const clientRandom = crypto.randomBytes(32).toString("hex");
   const clientMessage = `client-hello-${crypto.randomBytes(4).toString("hex")}`;
   await channel.send({ type: "CLIENT_HELLO", random: clientRandom, message: clientMessage });
@@ -80,6 +95,19 @@ async function performClientSide(channel, { rootCertPem = null, log = () => {} }
     if (!verified) {
       throw new Error("handshake-failed: certificate chain verification failed");
     }
+
+    if (expectedCommonName) {
+      const actualCommonName = cryptoUtils.getCommonName(serverHello.certificatePem);
+      const nameMatches = actualCommonName === expectedCommonName;
+      log(
+        `Перевірка імені в сертифікаті: очікував "${expectedCommonName}", отримав "${actualCommonName}" — ${nameMatches ? "ЗБІГАЄТЬСЯ" : "НЕ ЗБІГАЄТЬСЯ"}`
+      );
+      if (!nameMatches) {
+        throw new Error(
+          `handshake-failed: certificate common name mismatch (expected "${expectedCommonName}", got "${actualCommonName}")`
+        );
+      }
+    }
   } else {
     log("Автентифікація сертифіката пропущена (так дозволяє базовий варіант завдання)");
   }
@@ -87,7 +115,8 @@ async function performClientSide(channel, { rootCertPem = null, log = () => {} }
   const serverPublicKey = cryptoUtils.publicKeyFromCertPem(serverHello.certificatePem);
   const premaster = crypto.randomBytes(48);
   const encryptedPremaster = cryptoUtils.rsaEncrypt(serverPublicKey, premaster);
-  await channel.send({ type: "CLIENT_KEY_EXCHANGE", encryptedPremaster: encryptedPremaster.toString("base64") });
+  const keyExchange = { encryptedPremaster: encryptedPremaster.toString("base64") };
+  await channel.send({ type: "CLIENT_KEY_EXCHANGE", ...keyExchange });
   log(`Надіслано CLIENT_KEY_EXCHANGE: premaster secret зашифровано публічним ключем сервера (RSA-OAEP, ${encryptedPremaster.length} байт)`);
 
   const sessionKey = cryptoUtils.deriveSessionKey(
@@ -97,19 +126,31 @@ async function performClientSide(channel, { rootCertPem = null, log = () => {} }
   );
   log("Сесійний ключ обчислено: HKDF-SHA256(premaster, clientRandom||serverRandom), 256 біт");
 
-  const readyPayload = cryptoUtils.aesEncrypt(sessionKey, Buffer.from("ready"));
+  const myTranscriptHash = transcriptHash({
+    clientHello: { random: clientRandom, message: clientMessage },
+    serverHello,
+    keyExchange,
+  });
+
+  const readyPayload = cryptoUtils.aesEncrypt(sessionKey, Buffer.from(myTranscriptHash));
   await channel.send({ type: "CLIENT_READY", ...readyPayload });
-  log("Надіслано CLIENT_READY (AES-256-GCM, сесійний ключ)");
+  log("Надіслано CLIENT_READY (AES-256-GCM, хеш рукостискання замість простого \"ready\")");
 
   const serverReady = await waitForNextMessage(channel);
-  let serverReadyText;
+  let serverReadyHash;
   try {
-    serverReadyText = cryptoUtils.aesDecrypt(sessionKey, serverReady).toString("utf-8");
+    serverReadyHash = cryptoUtils.aesDecrypt(sessionKey, serverReady).toString("utf-8");
   } catch (e) {
     log(`SERVER_READY не розшифровано — рукостискання провалено (${e.message})`);
     throw new Error(`handshake-failed: ${e.message}`);
   }
-  log(`SERVER_READY розшифровано: "${serverReadyText}" — сесійні ключі збіглися`);
+  if (serverReadyHash !== myTranscriptHash) {
+    log(
+      `SERVER_READY розшифровано, але хеш рукостискання НЕ збігається (очікував ${myTranscriptHash.slice(0, 12)}..., отримав ${serverReadyHash.slice(0, 12)}...) — щось підмінено дорогою`
+    );
+    throw new Error("handshake-failed: transcript hash mismatch");
+  }
+  log(`SERVER_READY розшифровано, хеш рукостискання збігається (${serverReadyHash.slice(0, 12)}...) — ключі й транскрипт підтверджено`);
   log("Рукостискання завершено — канал готовий до передачі даних");
 
   return { sessionKey };

@@ -1,19 +1,4 @@
-// Мінімальне "жирне дерево" (fat tree), що задовольняє "5 і більше нод":
-//
-//                 C1        C2            <- core switches (рівень 0)
-//                /  \      /  \
-//               A1 ---\  /--- A2          <- aggregation switches (рівень 1),
-//               |  \   \/   /  |             кожен з'єднаний з ОБОМА core — це й
-//               |   \  /\  /   |             дублювання шляхів ("жирність" дерева)
-//               H1  H2  H3  H4             <- leaf hosts (рівень 2)
-//
-// Хости спілкуються лише через світчі (топологія НЕ повнозв'язна) — потрібна
-// маршрутизація. Кожен A має 2 рівнозначні шляхи до будь-якого іншого A/H —
-// це і є надлишковість "жирного дерева", яку окремо використовує broadcast
-// (що розсилає усіма лінками з дедуплікацією), тоді як для юнікаст-рукостискання
-// next-hop обирається детерміновано (перша знайдена BFS-дуга).
-
-const CA_PORT = 5500; // 5000 конфліктує з macOS AirPlay Receiver (ControlCenter)
+const CA_PORT = 5500;
 
 const NODES = {
   C1: { level: 0, port: 5001, parents: [] },
@@ -47,7 +32,6 @@ function buildAdjacency() {
   return adjacency;
 }
 
-/** BFS from `sourceId` over the static topology graph -> { targetId: nextHopNeighborId }. */
 function computeNextHopTable(sourceId) {
   const adjacency = buildAdjacency();
   const nextHop = {};

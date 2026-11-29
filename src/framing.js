@@ -4,14 +4,6 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/**
- * Serializes `obj` to JSON, prefixes it with its length, then writes it to
- * `socket` as a sequence of small chunks with a delay between each —
- * an imitation of a packet-size-limited, slow (radio) link. The receiving
- * side only ever sees a plain byte stream (via FrameReader), so this
- * fragmentation is transparent to the message-level protocol, exactly like
- * a real link layer.
- */
 async function sendMessage(socket, obj, { chunkSize = 32, chunkDelayMs = 25, onFragment } = {}) {
   const payload = Buffer.from(JSON.stringify(obj), "utf-8");
   const header = Buffer.alloc(LENGTH_PREFIX_BYTES);
@@ -31,10 +23,6 @@ async function sendMessage(socket, obj, { chunkSize = 32, chunkDelayMs = 25, onF
   }
 }
 
-/**
- * Reassembles length-prefixed JSON messages out of a raw byte stream that
- * may arrive in arbitrarily small fragments (see sendMessage above).
- */
 function createFrameReader(onMessage) {
   let buffer = Buffer.alloc(0);
 

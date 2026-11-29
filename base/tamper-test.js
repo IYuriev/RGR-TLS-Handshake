@@ -1,8 +1,3 @@
-// Контрольна перевірка: надсилає CLIENT_KEY_EXCHANGE з premaster secret,
-// навмисно зашифрованим публічним ключем ЧУЖОЇ пари (не сервера), щоб
-// довести, що сервер коректно відхиляє підроблений handshake.
-// Запускати, коли base/server.js уже працює: node base/tamper-test.js
-
 const net = require("net");
 const crypto = require("crypto");
 const { channelFromSocket } = require("../src/channel");

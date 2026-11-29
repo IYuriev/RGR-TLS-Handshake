@@ -1,11 +1,5 @@
 const { sendMessage, createFrameReader } = require("./framing");
 
-/**
- * A minimal transport-agnostic message channel: { send(obj) -> Promise, onMessage(cb) -> unsubscribe }.
- * handshake.js only ever talks to objects shaped like this, so the exact same
- * handshake code works over a direct socket (base variant) or over a routed,
- * multi-hop virtual channel (topology variant).
- */
 class Channel {
   constructor({ send, onMessage }) {
     this._send = send;
@@ -28,11 +22,6 @@ function channelFromSocket(socket, framingOpts = {}) {
   });
   socket.on("data", feed);
 
-  // A single TCP socket can only carry one fragmented message at a time —
-  // two concurrent sendMessage() calls would interleave their chunks on the
-  // wire and corrupt both frames. All sends on this channel are therefore
-  // serialized through one queue (relays routinely fire sends back-to-back
-  // for traffic arriving on different hops of the topology).
   let sendQueue = Promise.resolve();
   function queuedSend(obj) {
     const result = sendQueue.then(() => sendMessage(socket, obj, framingOpts));

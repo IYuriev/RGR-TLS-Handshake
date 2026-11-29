@@ -16,7 +16,6 @@ if (!selfId || !topo.NODES[selfId]) {
 
 const selfConfig = topo.NODES[selfId];
 const isHost = selfConfig.level === 2;
-// Фізичні лінки намірено ріжуться на малі пакети із затримкою — імітація повільного радіоканалу.
 const RADIO_LINK_OPTS = { chunkSize: 32, chunkDelayMs: 20 };
 
 const neighborChannels = new Map(); // neighborId -> Channel
@@ -186,9 +185,13 @@ async function requestCertificateFromCa(attempt = 1) {
           log(`отримано CA-підписаний сертифікат (${myCertPem.length} байт PEM)`);
           socket.end();
           resolve();
+        } else if (msg.type === "CSR_REJECTED") {
+          socket.end();
+          reject(new Error(`CA відхилила CSR: ${msg.reason}`));
         }
       });
-      channel.send({ type: "CSR", nodeId: selfId, publicKeyPem: cryptoUtils.publicKeyToPem(myKeyPair.publicKey) });
+      const csrPem = cryptoUtils.createCsr(myKeyPair, selfId);
+      channel.send({ type: "CSR", csrPem });
     });
     socket.once("error", async (e) => {
       if (attempt >= 20) return reject(e);
@@ -230,6 +233,7 @@ async function main() {
         const session = getOrCreateRoutedSession(peerId);
         const { sessionKey } = await performClientSide(session.channel, {
           rootCertPem,
+          expectedCommonName: peerId,
           log: (m) => log(`[рукостискання з ${peerId}] ${m}`),
         });
         session.sessionKey = sessionKey;
