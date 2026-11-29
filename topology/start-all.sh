@@ -2,6 +2,10 @@
 cd "$(dirname "$0")/.."
 mkdir -p /tmp/rgr_logs
 
+pkill -f "node topology/ca-server.js" 2>/dev/null
+pkill -f "node topology/node.js" 2>/dev/null
+sleep 1
+
 node topology/ca-server.js > /tmp/rgr_logs/ca.log 2>&1 &
 sleep 1
 
