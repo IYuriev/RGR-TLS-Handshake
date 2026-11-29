@@ -1,0 +1,11 @@
+{
+  "name": "rgr-tls-handshake",
+  "version": "1.0.0",
+  "description": "Imitation of TLS/SSL handshake over real TCP sockets, with an extended fat-tree topology and one-to-all broadcast variant",
+  "main": "base/server.js",
+  "type": "commonjs",
+  "license": "ISC",
+  "dependencies": {
+    "node-forge": "^1.3.1"
+  }
+}
